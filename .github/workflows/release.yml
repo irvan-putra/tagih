@@ -61,14 +61,13 @@ jobs:
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" verify --verbose --print-certs "$APK"
           cp "$APK" "tagih-v${VER}.apk"
-          sha256sum "tagih-v${VER}.apk" | tee "tagih-v${VER}.apk.sha256"
+          sha256sum "tagih-v${VER}.apk"   # logged only; no sidecar asset, GitHub's asset digest is the checksum
       - name: upload candidate for the byte check
         uses: actions/upload-artifact@v4
         with:
           name: candidate-apk
           path: |
             tagih-v*.apk
-            tagih-v*.apk.sha256
           retention-days: 1
 
   candidate-bytes:
@@ -99,7 +98,7 @@ jobs:
         run: |
           VER="${{ needs.release.outputs.version }}"
           # -R: the publish job has no checkout, so gh cannot infer the repo
-          gh release create "v${VER}" "dist/tagih-v${VER}.apk" "dist/tagih-v${VER}.apk.sha256" \
+          gh release create "v${VER}" "dist/tagih-v${VER}.apk" \
             -R "${{ github.repository }}" \
             --title "tagih ${VER}" --generate-notes --prerelease --target "${GITHUB_SHA}"
 
