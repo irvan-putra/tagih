@@ -62,6 +62,10 @@ the family consistency gate ([patuh](https://github.com/irvan-putra/patuh))
 on the source and on the actual candidate APK bytes before publishing, and
 verifies the live release afterwards.
 
+## Roadmap (not built)
+
+- **Quick-shortcut pill (idea).** While tagih is running, a status-bar pill (an Android 16 Live Update, degrading to a normal notification below Android 16) as a quick shortcut back into the app - handy for demos and for overdue-invoice nags - with a setting to turn it off. From the [Continue Reading pill](https://vanipy.com/kaji/continue-reading-pill/) note. Nothing built.
+
 ## License
 
 [AGPL-3.0](LICENSE)
