@@ -4,6 +4,8 @@ Local-first invoice tracker for freelancers. Create invoices, track due
 dates, record partial and full payments, and export your records — all on
 your own device.
 
+The roadmap is the [Roadmap (not built)](#roadmap-not-built): one line per item, each pointing at its issue.
+
 tagih is not a wallet and not connected to anything: no account, no server,
 no bank or payment service integration, and no money is held or moved by
 this app. It only keeps the records you type into it.
