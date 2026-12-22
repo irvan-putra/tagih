@@ -24,6 +24,20 @@ import java.io.File
 @Config(sdk = [32])
 class MainActivityTest {
 
+    /** The seam as it shipped, so a test that swaps it cannot leave the next one without it. */
+    private lateinit var shippedOpenStream: (android.content.Context, Uri) -> java.io.OutputStream?
+
+    @org.junit.Before
+    fun captureSeam() {
+        shippedOpenStream = MainActivity.openOutputStreamFor
+    }
+
+    @org.junit.After
+    fun restoreSeam() {
+        MainActivity.openOutputStreamFor = shippedOpenStream
+    }
+
+
     private fun activity(): MainActivity =
         Robolectric.buildActivity(MainActivity::class.java).setup().get()
 
@@ -223,5 +237,55 @@ class MainActivityTest {
         override fun hasGesture(): Boolean = false
         override fun getMethod(): String = "GET"
         override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
+    }
+
+    @Test
+    fun aSaveWhoseStreamCannotBeOpenedSaysItFailed() {
+        val a = activity()
+        val store = mediaStore()
+        MainActivity.openOutputStreamFor = { _, _ -> null }
+        try {
+            save(a, base64("bytes"), "file.csv", "text/csv")
+
+            assertEquals("the store was still asked for the name", "file.csv", store.insertedName)
+            assertEquals(
+                "the page hears a failed save rather than an exception",
+                "save failed",
+                ShadowToast.getTextOfLatestToast()
+            )
+        } finally {
+            MainActivity.openOutputStreamFor = shippedOpenStream
+        }
+    }
+
+    @Test
+    fun aWriteThatFailsPartWayClosesTheStreamAndThrows() {
+        val a = activity()
+        mediaStore()
+        var closed = false
+        MainActivity.openOutputStreamFor = { _, _ ->
+            object : java.io.OutputStream() {
+                override fun write(b: Int) {
+                    throw java.io.IOException("disk full")
+                }
+
+                override fun close() {
+                    closed = true
+                }
+            }
+        }
+        try {
+            val failure = try {
+                save(a, base64("bytes"), "file.csv", "text/csv")
+                null
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                e
+            }
+            assertTrue("the failure reaches the page as an exception", failure != null)
+            assertTrue(failure!!.cause is java.io.IOException)
+            assertTrue("and the stream is closed on the way out", closed)
+        } finally {
+            MainActivity.openOutputStreamFor = shippedOpenStream
+        }
     }
 }

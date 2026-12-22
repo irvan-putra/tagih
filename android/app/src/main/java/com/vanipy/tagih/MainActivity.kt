@@ -2,6 +2,8 @@ package com.vanipy.tagih
 
 import android.app.Activity
 import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -16,6 +18,16 @@ import android.util.Log
 import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : Activity() {
+
+    companion object {
+        /**
+         * Test seam: how a save opens its destination. The app asks the content resolver; a JVM test
+         * can answer with no stream, which is the case the page has to hear as a failed save.
+         */
+        var openOutputStreamFor: (Context, Uri) -> java.io.OutputStream? = { context, uri ->
+            context.contentResolver.openOutputStream(uri)
+        }
+    }
 
     internal lateinit var webView: WebView
 
@@ -73,7 +85,7 @@ class MainActivity : Activity() {
                     values
                 )
                 Log.i("tagih", "saveFile insert uri=$uri bytes=${bytes.size}")
-                val ok = uri?.let { contentResolver.openOutputStream(it) }?.use {
+                val ok = uri?.let { openOutputStreamFor(this@MainActivity, it) }?.use {
                     it.write(bytes)
                     true
                 } ?: false
