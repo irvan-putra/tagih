@@ -1,13 +1,13 @@
 {
  "totals": {
-  "instructions": 327,
+  "instructions": 274,
   "branches": 10,
   "functions": 14,
   "lines": 54
  },
  "files": {
   "instructions": {
-   "com/vanipy/tagih/MainActivity.kt": 327
+   "com/vanipy/tagih/MainActivity.kt": 274
   },
   "branches": {
    "com/vanipy/tagih/MainActivity.kt": 10
