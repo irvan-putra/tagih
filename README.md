@@ -1,8 +1,8 @@
 # tagih
 
 Local-first invoice tracker for freelancers. Create invoices, track due
-dates, record partial and full payments, and export your records — all on
-your own device.
+dates, record partial and full payments, keep your monthly bills, and export
+your records — all on your own device.
 
 tagih is not a wallet and not connected to anything: no account, no server,
 no bank or payment service integration, and no money is held or moved by
@@ -24,6 +24,12 @@ The roadmap is the [Roadmap (not built)](#roadmap-not-built): one line per item,
   payments you record; overdue invoices show how many days they are late.
 - **Payments**: record partial or full payments with a date and a note;
   each invoice shows paid vs outstanding.
+- **Bills**: the monthly bills you pay elsewhere (apartment maintenance,
+  internet, credit cards, phone), each with the day of the month it is due and
+  a paid mark for each month. The due day is the reminder: the list shows what
+  is late, due today or still to come, and a month can be moved back to mark an
+  earlier one paid. A bill can have no due day, and an amount is optional and
+  off by default. Bills travel in the JSON backup.
 - **Archive, not delete**: finished or cancelled invoices move to a
   recoverable archive instead of being erased.
 - **Exports**: a full JSON backup (re-importable), an invoices CSV and a
