@@ -67,6 +67,12 @@ verifies the live release afterwards.
 ## Roadmap (not built)
 
 - **Quick-shortcut pill (idea).** While tagih is running, a status-bar pill (an Android 16 Live Update, degrading to a normal notification below Android 16) as a quick shortcut back into the app - handy for demos and for overdue-invoice nags - with a setting to turn it off. From the [Continue Reading pill](https://vanipy.com/kaji/continue-reading-pill/) note. Nothing built. Tracked as issue #1.
+- **Coverage from the browser, measured (built).** `tools/coverage.mjs` creates an invoice through the
+  page's own form, adds and deletes an item row, saves it and opens the menu in headless Chrome, then
+  prints the ranges V8 executed in `web/tagih.js` and the page's inline script (53/133). The gate that
+  reads the figure is not built. Tracked as issue #3.
+- **The JVM side measured and gated (planned).** The unit tests and the emulator smoke, measured and
+  then gated at 100 with no exclusions. Nothing built. Tracked as issue #2.
 
 - [#2 Coverage gate at 100%, no exclusions: JVM unit tests, the ratchet, and the emulator smoke in the check list](https://github.com/irvan-putra/tagih/issues/2)
 
