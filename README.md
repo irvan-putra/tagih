@@ -24,12 +24,16 @@ The roadmap is the [Roadmap (not built)](#roadmap-not-built): one line per item,
   payments you record; overdue invoices show how many days they are late.
 - **Payments**: record partial or full payments with a date and a note;
   each invoice shows paid vs outstanding.
-- **Bills**: the monthly bills you pay elsewhere (apartment maintenance,
-  internet, credit cards, phone), each with the day of the month it is due and
-  a paid mark for each month. The due day is the reminder: the list shows what
-  is late, due today or still to come, and a month can be moved back to mark an
-  earlier one paid. A bill can have no due day, and an amount is optional and
-  off by default. Bills travel in the JSON backup.
+- **Bills**: the bills you pay elsewhere on a cycle (apartment maintenance,
+  internet, credit cards, phone), each with its next due date, a repeat rule
+  (every month on a day, or every N days) and the periods marked paid. The next
+  date comes from the bill's own date rather than from the calendar month, so a
+  provider that moves you onto a 28-day rhythm keeps that rhythm, and a monthly
+  day of 31 lands on the month's last day. The due date is the reminder: the
+  list shows what is late, due today or next, and the next date can be set by
+  hand for the month a provider shifts it. A bill can have no due date, an
+  amount is optional and off by default, and the bills travel in the JSON
+  backup.
 - **Archive, not delete**: finished or cancelled invoices move to a
   recoverable archive instead of being erased.
 - **Exports**: a full JSON backup (re-importable), an invoices CSV and a
