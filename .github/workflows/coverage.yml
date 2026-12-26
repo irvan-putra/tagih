@@ -39,7 +39,7 @@ jobs:
       - name: Coverage gate
         if: always()
         working-directory: android
-        run: python3 tools/coverage-ratchet.py
+        run: python3 tools/coverage-gate.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
