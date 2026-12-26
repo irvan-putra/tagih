@@ -68,6 +68,8 @@ verifies the live release afterwards.
 
 - **Quick-shortcut pill (idea).** While tagih is running, a status-bar pill (an Android 16 Live Update, degrading to a normal notification below Android 16) as a quick shortcut back into the app - handy for demos and for overdue-invoice nags - with a setting to turn it off. From the [Continue Reading pill](https://vanipy.com/kaji/continue-reading-pill/) note. Nothing built. Tracked as issue #1.
 
+- [#2 Coverage gate at 100%, no exclusions: JVM unit tests, the ratchet, and the emulator smoke in the check list](https://github.com/irvan-putra/tagih/issues/2)
+
 ## License
 
 [AGPL-3.0](LICENSE)
