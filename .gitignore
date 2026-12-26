@@ -6,3 +6,6 @@ android/local.properties
 *.keystore
 __pycache__/
 .DS_Store
+
+# The pinned bombadil binary and the trace a run keeps (tools/bombadil_check.mjs)
+.tools/
