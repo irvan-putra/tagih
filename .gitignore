@@ -9,3 +9,6 @@ __pycache__/
 
 # The pinned bombadil binary and the trace a run keeps (tools/bombadil_check.mjs)
 .tools/
+
+# The Pages deploy builds this itself (mkdir _site && cp ...); it is not a source file
+_site/
