@@ -158,8 +158,15 @@
       if (!raw) return C.emptyStore();
       var s = JSON.parse(raw);
       if (!s || !Array.isArray(s.invoices)) return C.emptyStore();
-      // A store written before bills existed has none yet.
-      if (!Array.isArray(s.bills)) s.bills = [];
+      // A store written before bills existed has none, and a bill written in an
+      // earlier shape is read through the normalizer so it keeps its date and
+      // rule. A bill this shape cannot read is left out; the store is not lost
+      // with it.
+      var saved = Array.isArray(s.bills) ? s.bills : [];
+      s.bills = [];
+      for (var k = 0; k < saved.length; k++) {
+        try { s.bills.push(C.normBill(saved[k])); } catch (e) { /* left out */ }
+      }
       return s;
     } catch (e) { return C.emptyStore(); }
   }
