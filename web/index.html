@@ -84,6 +84,7 @@
   .bill .bname { font-weight: 600; }
   .bill .bmeta { font-size: 0.8rem; color: #8a7a68; }
   .bill .bmeta.late { color: #c92a2a; font-weight: 600; }
+  .bill .bpaid { font-size: 0.78rem; color: #2f9e44; margin-top: 0.1rem; }
   .bill.archived { opacity: 0.65; }
   .bill input[type=checkbox] { width: 1.4rem; height: 1.4rem; flex: none;
           accent-color: #2f9e44; cursor: pointer; }
@@ -106,9 +107,7 @@
 </header>
 <main>
   <div class="bills-head">
-    <span class="title" id="b-month">bills</span>
-    <button id="b-prev" title="previous month">‹</button>
-    <button id="b-next" title="next month">›</button>
+    <span class="title">bills</span>
     <button id="b-new" title="add a bill">＋ bill</button>
   </div>
   <div id="b-list"></div>
@@ -151,7 +150,6 @@
   var C = window.TagihCore;
   var store = loadStore();
   var showArchived = false;
-  var billsMonth = C.monthOf();
   var showStopped = false;
 
   function loadStore() {
@@ -192,45 +190,63 @@
     return null;
   }
   function billChip(s) {
-    if (s.state === "paid") return '<span class="chip paid">paid</span>';
     if (s.state === "late") return '<span class="chip late">late ' + s.daysLate + "d</span>";
     if (s.state === "due") return '<span class="chip due">due today</span>';
+    if (s.state === "paid") return '<span class="chip paid">paid</span>';
     return "";
+  }
+  function billMeta(b, s) {
+    var text;
+    if (s.state === "late") text = "was due " + dayLabel(b.due) + " · " + s.daysLate + "d late";
+    else if (s.state === "due") text = "due today";
+    else if (s.state === "upcoming") text = "next due " + dayLabel(b.due);
+    else if (s.state === "paid") text = "paid for " + monthLabel(s.key);
+    else text = "no due date set";
+    if (b.repeat.every === "days") text += " · every " + b.repeat.days + " days";
+    if (b.amount_minor != null) text += " · " + C.formatMoney(b.amount_minor, b.currency);
+    return text;
   }
   function renderBills() {
     var today = C.todayStr();
-    document.getElementById("b-month").textContent = "bills · " + monthLabel(billsMonth);
     var box = document.getElementById("b-list");
-    var rows = C.sortBillsForMonth(store.bills.filter(function (b) {
-      return b.archived !== true && b.since <= billsMonth;
-    }), billsMonth, today);
+    var rows = C.sortBills(store.bills.filter(function (b) { return b.archived !== true; }), today);
     if (rows.length === 0) {
-      box.innerHTML = '<div class="empty" style="margin-top:1.2rem">no bills for ' +
-        monthLabel(billsMonth) + "<br>＋ bill to add one</div>";
+      box.innerHTML = '<div class="empty" style="margin-top:1.2rem">no bills yet<br>' +
+        "＋ bill to add one</div>";
     } else {
       box.innerHTML = rows.map(function (b) {
-        var s = C.billStatus(b, billsMonth, today);
-        var meta = s.due ? "due " + dayLabel(s.due) : "no due day set";
-        if (b.amount_minor != null) meta += " · " + C.formatMoney(b.amount_minor, b.currency);
+        var s = C.billStatus(b, today);
+        var paid = C.lastPaid(b);
+        var undo = paid && paid !== s.key
+          ? '<div class="bpaid">paid ' + (C.isMonthStr(paid) ? monthLabel(paid) : dayLabel(paid)) +
+            ' · <button class="link" data-undo="' + b.id + '">undo</button></div>'
+          : "";
         return '<div class="bill" data-bill="' + b.id + '">' +
-          '<input type="checkbox" data-paid="' + b.id + '"' + (s.paid ? " checked" : "") +
-            ' title="mark paid for ' + monthLabel(billsMonth) + '">' +
+          '<input type="checkbox" data-paid="' + b.id + '"' + (s.state === "paid" ? " checked" : "") +
+            ' title="mark this one paid">' +
           '<div class="body"><div class="bname">' + esc(b.name) + "</div>" +
-          '<div class="bmeta' + (s.state === "late" ? " late" : "") + '">' + meta + "</div></div>" +
-          billChip(s) + "</div>";
+          '<div class="bmeta' + (s.state === "late" ? " late" : "") + '">' + billMeta(b, s) + "</div>" +
+          undo + "</div>" + billChip(s) + "</div>";
       }).join("");
     }
     Array.prototype.forEach.call(box.querySelectorAll("input[data-paid]"), function (el) {
       el.addEventListener("change", function () {
         var bill = findBill(el.getAttribute("data-paid"));
         if (!bill) return;
-        C.markBillPaid(bill, billsMonth, el.checked);
+        C.markBillPaid(bill, el.checked, today);
         save(); renderBills();
+      });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll("button[data-undo]"), function (el) {
+      el.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var bill = findBill(el.getAttribute("data-undo"));
+        if (bill) { C.unmarkLastPaid(bill); save(); renderBills(); }
       });
     });
     Array.prototype.forEach.call(box.querySelectorAll(".bill"), function (el) {
       el.addEventListener("click", function (ev) {
-        if (ev.target.tagName === "INPUT") return;
+        if (ev.target.tagName === "INPUT" || ev.target.tagName === "BUTTON") return;
         openBillForm(findBill(el.getAttribute("data-bill")));
       });
     });
@@ -242,7 +258,7 @@
       (stopped.length === 1 ? "" : "s") + "</button>" +
       (showStopped ? stopped.map(function (b) {
         return '<div class="bill archived"><div class="body"><div class="bname">' + esc(b.name) +
-          '</div><div class="bmeta">stopped · its paid months stay in the backup</div></div>' +
+          '</div><div class="bmeta">stopped · its paid periods stay in the backup</div></div>' +
           '<button class="link" data-restore="' + b.id + '">restore</button></div>';
       }).join("") : "");
     on("b-show-stopped", function () { showStopped = !showStopped; renderBills(); });
@@ -258,16 +274,32 @@
   function openBillForm(bill) {
     var isNew = !bill;
     if (isNew) {
-      bill = { id: C.uid("bill"), name: "", due_day: null, since: C.monthOf(),
-               currency: "IDR", amount_minor: null, paid_months: [], archived: false };
+      bill = { id: C.uid("bill"), name: "", due: C.todayStr(),
+               repeat: { every: "month", day: null }, currency: "IDR",
+               amount_minor: null, paid: [], archived: false };
     }
+    var monthly = bill.repeat.every === "month";
     var html = "<h2>" + (isNew ? "new bill" : "edit bill") + "</h2>" +
       '<div id="b-err" class="err" hidden></div>' +
       "<label>name</label>" +
       '<input id="bf-name" value="' + esc(bill.name) + '" placeholder="what the bill is for">' +
-      "<label>due day (1-31, or empty for a bill with no due day)</label>" +
-      '<input id="bf-day" type="number" min="1" max="31" step="1" placeholder="no due day" value="' +
-        (bill.due_day == null ? "" : bill.due_day) + '">' +
+      "<label>next due date (leave empty for a bill with no due date)</label>" +
+      '<input id="bf-due" type="date" value="' + (bill.due || "") + '">' +
+      "<label>repeats</label>" +
+      '<select id="bf-repeat">' +
+        '<option value="month"' + (monthly ? " selected" : "") + ">every month</option>" +
+        '<option value="days"' + (monthly ? "" : " selected") + ">every N days</option>" +
+      "</select>" +
+      '<div id="bf-month-wrap"' + (monthly ? "" : " hidden") + ">" +
+        "<label>day of the month (1-31, or empty to follow the due date)</label>" +
+        '<input id="bf-day" type="number" min="1" max="31" step="1" value="' +
+          (bill.repeat.day == null ? "" : bill.repeat.day) + '">' +
+      "</div>" +
+      '<div id="bf-days-wrap"' + (monthly ? " hidden" : "") + ">" +
+        "<label>every how many days (1-365)</label>" +
+        '<input id="bf-days" type="number" min="1" max="365" step="1" value="' +
+          (bill.repeat.every === "days" ? bill.repeat.days : 28) + '">' +
+      "</div>" +
       '<label><input type="checkbox" id="bf-amount-on" style="width:auto;vertical-align:middle"' +
         (bill.amount_minor == null ? "" : " checked") + "> track an amount (optional)</label>" +
       '<div id="bf-amount-wrap"' + (bill.amount_minor == null ? " hidden" : "") + ">" +
@@ -280,14 +312,19 @@
           return '<option value="' + c.code + '"' + (c.code === bill.currency ? " selected" : "") +
             ">" + c.code + "</option>";
         }).join("") + "</select></div></div></div>" +
-      '<div class="note" style="margin-top:0.5rem">repeats every month, tracked from ' +
-        monthLabel(bill.since) + "</div>" +
+      '<div class="note" style="margin-top:0.5rem">the next date follows this bill\'s own date: ' +
+        "a 28-day bill stays on 28 days, and a monthly day of 31 lands on the month's last day</div>" +
       '<div class="actions"><button class="primary" id="bf-save">save</button>' +
       '<button id="bf-cancel">cancel</button>' +
       (isNew ? "" : '<button class="danger" id="bf-stop">stop this bill</button>') + "</div>";
     document.getElementById("bill").innerHTML = html;
     show("ov-bill");
 
+    document.getElementById("bf-repeat").addEventListener("change", function (ev) {
+      var days = ev.target.value === "days";
+      document.getElementById("bf-days-wrap").hidden = !days;
+      document.getElementById("bf-month-wrap").hidden = days;
+    });
     document.getElementById("bf-amount-on").addEventListener("change", function (ev) {
       document.getElementById("bf-amount-wrap").hidden = !ev.target.checked;
     });
@@ -301,16 +338,19 @@
       var tracking = document.getElementById("bf-amount-on").checked;
       var cur = document.getElementById("bf-cur").value;
       var amountText = document.getElementById("bf-amount").value;
+      var repeat = document.getElementById("bf-repeat").value === "days"
+        ? { every: "days", days: document.getElementById("bf-days").value }
+        : { every: "month", day: document.getElementById("bf-day").value };
       var norm;
       try {
         norm = C.normBill({
           id: bill.id,
           name: document.getElementById("bf-name").value,
-          due_day: document.getElementById("bf-day").value,
-          since: bill.since,
+          due: document.getElementById("bf-due").value,
+          repeat: repeat,
           currency: cur,
           amount_minor: tracking && amountText !== "" ? C.toMinor(amountText, cur) : null,
-          paid_months: bill.paid_months,
+          paid: bill.paid,
           archived: bill.archived
         });
       } catch (e) {
@@ -325,8 +365,6 @@
     });
   }
 
-  on("b-prev", function () { billsMonth = C.shiftMonth(billsMonth, -1); renderBills(); });
-  on("b-next", function () { billsMonth = C.shiftMonth(billsMonth, 1); renderBills(); });
   on("b-new", function () { openBillForm(null); });
 
   /* ---------- list ---------- */

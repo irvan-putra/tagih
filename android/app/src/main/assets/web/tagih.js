@@ -8,10 +8,11 @@
   "use strict";
 
   var APP = "tagih";
-  /* 2: the store carries bills beside invoices. A 1 store has no bills key and
-     reads as one with none; STORAGE_KEY stays as it is, so a store already on a
-     phone is found where it was written. */
-  var STORE_VERSION = 2;
+  /* 3: a bill is a due date, a repeat rule and the periods marked paid. 2 added
+     bills beside invoices; a store or backup from either shape still reads, and
+     STORAGE_KEY stays as it is so a store already on a phone is found where it
+     was written. */
+  var STORE_VERSION = 3;
   var STORAGE_KEY = "tagih.v1";
 
   var CURRENCIES = [
@@ -192,9 +193,12 @@
   }
 
   /* ---------- bills ----------
-     A bill is a charge he pays elsewhere every month: the app keeps its name,
-     the day of the month it falls due, and which months he has marked paid.
-     The amount is optional, because he reads the figure in the other app. */
+     A bill is a charge he pays elsewhere on a cycle: the next date it falls
+     due (the anchor), the rule that repeats it, and the periods he has marked
+     paid. The next date comes from the date the bill actually had, not from
+     the calendar month, so a provider that moves him onto a 28-day rhythm
+     keeps that rhythm. The monthly rule's own property is that a day past the
+     month's end lands on its last day; nothing else clamps. */
 
   var MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -207,7 +211,15 @@
     return d.getFullYear() + "-" + pad2(d.getMonth() + 1);
   }
 
-  /* How many days a YYYY-MM month has; a due day past its end falls on the last. */
+  function monthOfDay(date) {
+    return date.slice(0, 7);
+  }
+
+  function dayOf(date) {
+    return parseInt(date.slice(8, 10), 10);
+  }
+
+  /* How many days a YYYY-MM month has. */
   function monthDays(month) {
     var y = parseInt(month.slice(0, 4), 10);
     var m = parseInt(month.slice(5, 7), 10);
@@ -222,25 +234,71 @@
     return y + "-" + pad2(m + 1);
   }
 
-  /* The date a bill falls due in a month, or "" when it has no due day. A bill
-     set to 31 means the last day of the month, so it lands on 30 April and on
-     28 February rather than on a date that does not exist. */
-  function billDueDate(bill, month) {
-    if (bill.due_day == null) return "";
-    return month + "-" + pad2(Math.min(bill.due_day, monthDays(month)));
+  function addDays(date, days) {
+    var t = Date.parse(date + "T00:00:00Z") + days * 86400000;
+    return new Date(t).toISOString().slice(0, 10);
+  }
+
+  /* A due date in a month: a day past the month's end lands on its last day,
+     which is the monthly rule's property and the only place a date is clamped. */
+  function dueInMonth(month, day) {
+    return month + "-" + pad2(Math.min(day, monthDays(month)));
+  }
+
+  /* A rule is "every month on day N" (N null only for a bill with no due date
+     at all) or "every N days". A monthly bill takes its day from the date it
+     is given when the rule names none. */
+  function normRepeat(raw, due) {
+    var every = raw && raw.every ? String(raw.every) : "month";
+    if (every === "days") {
+      var n = Number(raw.days);
+      if (!isFinite(n) || Math.round(n) !== n || n < 1 || n > 365) {
+        throw new Error("an every-N-days bill needs a whole number of days from 1 to 365");
+      }
+      return { every: "days", days: n };
+    }
+    if (every !== "month") throw new Error("a bill repeats every month or every N days");
+    var day = null;
+    if (raw && raw.day != null && raw.day !== "") {
+      var d = Number(raw.day);
+      if (!isFinite(d) || Math.round(d) !== d || d < 1 || d > 31) {
+        throw new Error("a monthly bill's day is a whole number from 1 to 31, or none");
+      }
+      day = d;
+    } else if (due) {
+      day = dayOf(due);
+    }
+    return { every: "month", day: day };
+  }
+
+  /* The date this bill falls due next, by its own rule and its own date. */
+  function nextDue(bill) {
+    if (!bill.due) return null;
+    if (bill.repeat.every === "days") return addDays(bill.due, bill.repeat.days);
+    return dueInMonth(shiftMonth(monthOfDay(bill.due), 1), bill.repeat.day);
   }
 
   function normBill(raw) {
     if (!raw || typeof raw !== "object") throw new Error("bill is not an object");
     var name = String(raw.name == null ? "" : raw.name).trim();
     if (!name) throw new Error("a bill needs a name");
-    var dueDay = null;
-    if (raw.due_day != null && raw.due_day !== "") {
-      var d = Number(raw.due_day);
-      if (!isFinite(d) || Math.round(d) !== d || d < 1 || d > 31) {
-        throw new Error("bill '" + name + "' needs a due day from 1 to 31, or none");
-      }
-      dueDay = d;
+    // A store or backup from the first bills shape carries due_day, since and
+    // paid_months and no rule: it reads as a monthly bill anchored on the date
+    // it first fell due.
+    var due = isDateStr(raw.due) ? raw.due : null;
+    if (!due && raw.due_day != null && raw.due_day !== "") {
+      due = dueInMonth(isMonthStr(raw.since) ? raw.since : monthOf(), Number(raw.due_day));
+    }
+    var ruleRaw = raw.repeat;
+    if (!ruleRaw) {
+      ruleRaw = {
+        every: "month",
+        day: raw.due_day == null || raw.due_day === "" ? null : raw.due_day
+      };
+    }
+    var repeat = normRepeat(ruleRaw, due);
+    if (repeat.every === "days" && !due) {
+      throw new Error("bill '" + name + "' repeats every " + repeat.days + " days, so it needs a due date");
     }
     var amount = null;
     if (raw.amount_minor != null && raw.amount_minor !== "") {
@@ -251,55 +309,75 @@
       amount = Math.round(a);
     }
     var paid = [];
-    (raw.paid_months || []).forEach(function (m) {
-      if (isMonthStr(m) && paid.indexOf(m) === -1) paid.push(m);
+    (raw.paid || raw.paid_months || []).forEach(function (k) {
+      if ((isDateStr(k) || isMonthStr(k)) && paid.indexOf(k) === -1) paid.push(k);
     });
     paid.sort();
     return {
       id: typeof raw.id === "string" && raw.id ? raw.id : uid("bill"),
       name: name,
-      due_day: dueDay,
-      since: isMonthStr(raw.since) ? raw.since : monthOf(),
+      due: due,
+      repeat: repeat,
       currency: currencyInfo(raw.currency).code,
       amount_minor: amount,
-      paid_months: paid,
+      paid: paid,
       archived: raw.archived === true
     };
   }
 
-  /* What a bill looks like in one month: paid, late, due today, still to come,
-     with no due day, or before the month the bill was added. */
-  function billStatus(bill, month, today) {
+  /* What a bill is on now: the period key is its own due date, or the month for
+     a bill that has no due date. */
+  function billStatus(bill, today) {
     today = today || todayStr();
-    if (month < bill.since) {
-      return { month: month, due: "", state: "not-tracked", paid: false, daysLate: 0 };
+    var key = bill.due || monthOfDay(today);
+    if ((bill.paid || []).indexOf(key) !== -1) {
+      return { key: key, due: bill.due || "", state: "paid", daysLate: 0 };
     }
-    var due = billDueDate(bill, month);
-    if ((bill.paid_months || []).indexOf(month) !== -1) {
-      return { month: month, due: due, state: "paid", paid: true, daysLate: 0 };
+    if (!bill.due) return { key: key, due: "", state: "no-due-date", daysLate: 0 };
+    if (bill.due < today) {
+      return { key: key, due: bill.due, state: "late", daysLate: daysBetween(bill.due, today) };
     }
-    if (!due) return { month: month, due: "", state: "no-due-day", paid: false, daysLate: 0 };
-    if (due < today) {
-      return { month: month, due: due, state: "late", paid: false, daysLate: daysBetween(due, today) };
-    }
-    if (due === today) return { month: month, due: due, state: "due", paid: false, daysLate: 0 };
-    return { month: month, due: due, state: "upcoming", paid: false, daysLate: 0 };
+    if (bill.due === today) return { key: key, due: bill.due, state: "due", daysLate: 0 };
+    return { key: key, due: bill.due, state: "upcoming", daysLate: 0 };
   }
 
-  function markBillPaid(bill, month, paid) {
-    if (!isMonthStr(month)) throw new Error("a bill month is YYYY-MM");
-    var kept = (bill.paid_months || []).filter(function (m) { return m !== month; });
-    if (paid) kept.push(month);
-    bill.paid_months = kept.sort();
+  /* The period this bill is on, or the last one marked paid. */
+  function lastPaid(bill) {
+    var paid = bill.paid || [];
+    return paid.length ? paid[paid.length - 1] : null;
+  }
+
+  /* Marking a period paid records that period and moves the bill on to the next
+     one by its own rule. A bill with no due date has nothing to move: the month
+     it was marked for is the whole record. */
+  function markBillPaid(bill, paid, today) {
+    today = today || todayStr();
+    var key = bill.due || monthOfDay(today);
+    var list = (bill.paid || []).filter(function (k) { return k !== key; });
+    if (paid) {
+      list.push(key);
+      if (bill.due) bill.due = nextDue(bill);
+    }
+    bill.paid = list.sort();
     return bill;
   }
 
-  /* The month's bills: still to pay first, soonest due first; then the ones
-     with no due day, by name; paid ones last. */
-  function sortBillsForMonth(bills, month, today) {
-    var rank = { late: 0, due: 0, upcoming: 0, "no-due-day": 1, paid: 2 };
+  /* Undo the last period marked paid: it comes off the record and becomes the
+     bill's due date again, so a tap in the wrong place is one tap back. */
+  function unmarkLastPaid(bill) {
+    var last = lastPaid(bill);
+    if (!last) return null;
+    bill.paid = (bill.paid || []).filter(function (k) { return k !== last; });
+    if (isDateStr(last)) bill.due = last;
+    return last;
+  }
+
+  /* The bills due first come first: still to pay by date, then the ones with no
+     due date by name, then the ones marked paid. */
+  function sortBills(bills, today) {
+    var rank = { late: 0, due: 0, upcoming: 0, "no-due-date": 1, paid: 2 };
     return bills.slice().sort(function (a, b) {
-      var sa = billStatus(a, month, today), sb = billStatus(b, month, today);
+      var sa = billStatus(a, today), sb = billStatus(b, today);
       var ra = rank[sa.state] == null ? 3 : rank[sa.state];
       var rb = rank[sb.state] == null ? 3 : rank[sb.state];
       if (ra !== rb) return ra - rb;
@@ -420,13 +498,19 @@
     sortForList: sortForList,
     isMonthStr: isMonthStr,
     monthOf: monthOf,
+    monthOfDay: monthOfDay,
     monthDays: monthDays,
     shiftMonth: shiftMonth,
-    billDueDate: billDueDate,
+    addDays: addDays,
+    dueInMonth: dueInMonth,
+    normRepeat: normRepeat,
+    nextDue: nextDue,
     normBill: normBill,
     billStatus: billStatus,
+    lastPaid: lastPaid,
     markBillPaid: markBillPaid,
-    sortBillsForMonth: sortBillsForMonth,
+    unmarkLastPaid: unmarkLastPaid,
+    sortBills: sortBills,
     mergeBills: mergeBills,
     exportJSON: exportJSON,
     invoicesCSV: invoicesCSV,
