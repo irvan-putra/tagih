@@ -106,9 +106,9 @@ t("exportJSON round-trips through parseImport", () => {
   const store = C.emptyStore();
   store.invoices.push(inv());
   const back = C.parseImport(C.exportJSON(store));
-  assert.strictEqual(back.length, 1);
-  assert.strictEqual(back[0].client, "PT Uji");
-  assert.strictEqual(C.totals(back[0]).total, 2500000);
+  assert.strictEqual(back.invoices.length, 1);
+  assert.strictEqual(back.invoices[0].client, "PT Uji");
+  assert.strictEqual(C.totals(back.invoices[0]).total, 2500000);
 });
 
 t("parseImport rejects non-JSON and non-backup JSON", () => {
@@ -167,6 +167,160 @@ t("archive flag survives normalization; status still computed underneath", () =>
   const i = inv({ archived: true, sent: true });
   assert.strictEqual(i.archived, true);
   assert.strictEqual(C.statusOf(i, "2026-11-10").status, "sent");
+});
+
+/* ---------- bills: a monthly charge, its due day, and which months are paid ---------- */
+
+function bill(over) {
+  return C.normBill(Object.assign({
+    id: "bill-test-1",
+    name: "Apartment maintenance",
+    due_day: 15,
+    since: "2026-12",
+    paid_months: []
+  }, over || {}));
+}
+
+t("bill: a name and a due day, with no amount unless one is given", () => {
+  const b = bill();
+  assert.strictEqual(b.name, "Apartment maintenance");
+  assert.strictEqual(b.due_day, 15);
+  assert.strictEqual(b.amount_minor, null);
+  assert.strictEqual(b.since, "2026-12");
+  assert.deepStrictEqual(b.paid_months, []);
+  assert.strictEqual(b.archived, false);
+});
+
+t("bill: a due day can be left out, and is then null", () => {
+  assert.strictEqual(bill({ due_day: null }).due_day, null);
+  assert.strictEqual(bill({ due_day: "" }).due_day, null);
+});
+
+t("bill: name required, due day 1 to 31 or none, amount not negative", () => {
+  assert.throws(() => C.normBill({ name: "  ", due_day: 3 }), /needs a name/);
+  assert.throws(() => C.normBill({ name: "x", due_day: 0 }), /1 to 31/);
+  assert.throws(() => C.normBill({ name: "x", due_day: 32 }), /1 to 31/);
+  assert.throws(() => C.normBill({ name: "x", due_day: 2.5 }), /1 to 31/);
+  assert.throws(() => C.normBill({ name: "x", amount_minor: -1 }), /amount of 0 or more/);
+});
+
+t("bill: a due day past the month's end falls on its last day", () => {
+  const last = bill({ due_day: 31 });
+  assert.strictEqual(C.billDueDate(last, "2026-12"), "2026-12-31");
+  assert.strictEqual(C.billDueDate(last, "2026-04"), "2026-04-30");
+  assert.strictEqual(C.billDueDate(last, "2026-02"), "2026-02-28");
+  assert.strictEqual(C.billDueDate(last, "2028-02"), "2028-02-29");
+  assert.strictEqual(C.billDueDate(bill(), "2026-02"), "2026-02-15");
+  assert.strictEqual(C.billDueDate(bill({ due_day: null }), "2026-02"), "");
+});
+
+t("bill: late, due today, upcoming, paid, and no due day", () => {
+  const b = bill();
+  assert.strictEqual(C.billStatus(b, "2026-12", "2026-12-10").state, "upcoming");
+  assert.strictEqual(C.billStatus(b, "2026-12", "2026-12-15").state, "due");
+  const late = C.billStatus(b, "2026-12", "2026-12-18");
+  assert.strictEqual(late.state, "late");
+  assert.strictEqual(late.daysLate, 3);
+  assert.strictEqual(late.due, "2026-12-15");
+  C.markBillPaid(b, "2026-12", true);
+  assert.strictEqual(C.billStatus(b, "2026-12", "2026-12-18").state, "paid");
+  assert.strictEqual(
+    C.billStatus(bill({ due_day: null }), "2026-12", "2026-12-18").state,
+    "no-due-day"
+  );
+});
+
+t("bill: a month before the bill was added is not tracked, so never late", () => {
+  const s = C.billStatus(bill({ since: "2026-12" }), "2026-11", "2026-12-20");
+  assert.strictEqual(s.state, "not-tracked");
+  assert.strictEqual(s.daysLate, 0);
+  assert.strictEqual(s.due, "");
+});
+
+t("bill: marking a month paid toggles that month only", () => {
+  const b = bill();
+  C.markBillPaid(b, "2026-12", true);
+  C.markBillPaid(b, "2026-11", true);
+  assert.deepStrictEqual(b.paid_months, ["2026-11", "2026-12"]);
+  C.markBillPaid(b, "2026-12", false);
+  assert.deepStrictEqual(b.paid_months, ["2026-11"]);
+  C.markBillPaid(b, "2026-11", true);
+  assert.deepStrictEqual(b.paid_months, ["2026-11"]);
+  assert.throws(() => C.markBillPaid(b, "2026-13", true), /YYYY-MM/);
+});
+
+t("bills sort: to pay first by due date, no due day next, paid last", () => {
+  const late = bill({ id: "b1", name: "A late", due_day: 5 });
+  const soon = bill({ id: "b2", name: "B soon", due_day: 25 });
+  const none = bill({ id: "b3", name: "C none", due_day: null });
+  const paid = bill({ id: "b4", name: "D paid", due_day: 1 });
+  C.markBillPaid(paid, "2026-12", true);
+  const sorted = C.sortBillsForMonth([paid, none, soon, late], "2026-12", "2026-12-10");
+  assert.deepStrictEqual(sorted.map((b) => b.id), ["b1", "b2", "b3", "b4"]);
+});
+
+t("bills sort: the soonest due date comes first whatever order they are in", () => {
+  const first = bill({ id: "c10", name: "Halo", due_day: 10 });
+  const mid = bill({ id: "c15", name: "Apartment maintenance", due_day: 15 });
+  const last = bill({ id: "c31", name: "Credit cards", due_day: 31 });
+  // Already in due order, and not in name order: a comparator that answers "a first" for any
+  // two different dates leaves this as it is and then scrambles the other order.
+  assert.deepStrictEqual(
+    C.sortBillsForMonth([first, mid, last], "2026-12", "2026-12-01").map((b) => b.id),
+    ["c10", "c15", "c31"]
+  );
+  assert.deepStrictEqual(
+    C.sortBillsForMonth([last, mid, first], "2026-12", "2026-12-01").map((b) => b.id),
+    ["c10", "c15", "c31"]
+  );
+});
+
+t("months: shift across the year, and the days in a month", () => {
+  assert.strictEqual(C.shiftMonth("2026-12", 1), "2027-01");
+  assert.strictEqual(C.shiftMonth("2026-01", -1), "2025-12");
+  assert.strictEqual(C.shiftMonth("2026-06", 0), "2026-06");
+  assert.strictEqual(C.monthDays("2026-02"), 28);
+  assert.strictEqual(C.monthDays("2028-02"), 29);
+  assert.ok(C.isMonthStr("2026-12"));
+  assert.ok(!C.isMonthStr("2026-13"));
+  assert.ok(!C.isMonthStr("2026-1"));
+  assert.ok(!C.isMonthStr(null));
+});
+
+t("bills travel in the JSON backup and come back", () => {
+  const store = C.emptyStore();
+  store.invoices.push(inv());
+  const b = bill({ amount_minor: 410700, currency: "IDR" });
+  C.markBillPaid(b, "2026-12", true);
+  store.bills.push(b);
+  const text = C.exportJSON(store);
+  const data = JSON.parse(text);
+  assert.strictEqual(data.version, 2);
+  assert.strictEqual(data.bills.length, 1);
+  const back = C.parseImport(text);
+  assert.strictEqual(back.invoices.length, 1);
+  assert.strictEqual(back.bills.length, 1);
+  assert.strictEqual(back.bills[0].name, "Apartment maintenance");
+  assert.strictEqual(back.bills[0].amount_minor, 410700);
+  assert.deepStrictEqual(back.bills[0].paid_months, ["2026-12"]);
+});
+
+t("a backup written before bills existed imports with none", () => {
+  const old = JSON.stringify({
+    app: "tagih", version: 1,
+    invoices: [{ client: "PT Uji", items: [{ desc: "x", qty: 1, price_minor: 1 }] }]
+  });
+  const back = C.parseImport(old);
+  assert.strictEqual(back.invoices.length, 1);
+  assert.deepStrictEqual(back.bills, []);
+});
+
+t("mergeBills: a colliding id gets a fresh one, and a store without bills gains them", () => {
+  const store = { invoices: [] };
+  const n = C.mergeBills(store, [bill(), bill()]);
+  assert.strictEqual(n, 2);
+  assert.strictEqual(store.bills.length, 2);
+  assert.notStrictEqual(store.bills[0].id, store.bills[1].id);
 });
 
 console.log("\n" + passed + " tests passed");
