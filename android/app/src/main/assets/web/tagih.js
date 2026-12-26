@@ -8,7 +8,10 @@
   "use strict";
 
   var APP = "tagih";
-  var STORE_VERSION = 1;
+  /* 2: the store carries bills beside invoices. A 1 store has no bills key and
+     reads as one with none; STORAGE_KEY stays as it is, so a store already on a
+     phone is found where it was written. */
+  var STORE_VERSION = 2;
   var STORAGE_KEY = "tagih.v1";
 
   var CURRENCIES = [
@@ -123,7 +126,7 @@
   }
 
   function emptyStore() {
-    return { app: APP, version: STORE_VERSION, updated_at: null, invoices: [] };
+    return { app: APP, version: STORE_VERSION, updated_at: null, invoices: [], bills: [] };
   }
 
   /* Normalization + validation. Throws Error with a human message on bad input. */
@@ -188,6 +191,127 @@
     });
   }
 
+  /* ---------- bills ----------
+     A bill is a charge he pays elsewhere every month: the app keeps its name,
+     the day of the month it falls due, and which months he has marked paid.
+     The amount is optional, because he reads the figure in the other app. */
+
+  var MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+  function isMonthStr(s) {
+    return typeof s === "string" && MONTH_RE.test(s);
+  }
+
+  function monthOf(d) {
+    d = d || new Date();
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1);
+  }
+
+  /* How many days a YYYY-MM month has; a due day past its end falls on the last. */
+  function monthDays(month) {
+    var y = parseInt(month.slice(0, 4), 10);
+    var m = parseInt(month.slice(5, 7), 10);
+    return new Date(Date.UTC(y, m, 0)).getUTCDate();
+  }
+
+  function shiftMonth(month, delta) {
+    var y = parseInt(month.slice(0, 4), 10);
+    var m = parseInt(month.slice(5, 7), 10) - 1 + (delta || 0);
+    y += Math.floor(m / 12);
+    m = ((m % 12) + 12) % 12;
+    return y + "-" + pad2(m + 1);
+  }
+
+  /* The date a bill falls due in a month, or "" when it has no due day. A bill
+     set to 31 means the last day of the month, so it lands on 30 April and on
+     28 February rather than on a date that does not exist. */
+  function billDueDate(bill, month) {
+    if (bill.due_day == null) return "";
+    return month + "-" + pad2(Math.min(bill.due_day, monthDays(month)));
+  }
+
+  function normBill(raw) {
+    if (!raw || typeof raw !== "object") throw new Error("bill is not an object");
+    var name = String(raw.name == null ? "" : raw.name).trim();
+    if (!name) throw new Error("a bill needs a name");
+    var dueDay = null;
+    if (raw.due_day != null && raw.due_day !== "") {
+      var d = Number(raw.due_day);
+      if (!isFinite(d) || Math.round(d) !== d || d < 1 || d > 31) {
+        throw new Error("bill '" + name + "' needs a due day from 1 to 31, or none");
+      }
+      dueDay = d;
+    }
+    var amount = null;
+    if (raw.amount_minor != null && raw.amount_minor !== "") {
+      var a = Number(raw.amount_minor);
+      if (!isFinite(a) || a < 0) {
+        throw new Error("bill '" + name + "' needs an amount of 0 or more, or none");
+      }
+      amount = Math.round(a);
+    }
+    var paid = [];
+    (raw.paid_months || []).forEach(function (m) {
+      if (isMonthStr(m) && paid.indexOf(m) === -1) paid.push(m);
+    });
+    paid.sort();
+    return {
+      id: typeof raw.id === "string" && raw.id ? raw.id : uid("bill"),
+      name: name,
+      due_day: dueDay,
+      since: isMonthStr(raw.since) ? raw.since : monthOf(),
+      currency: currencyInfo(raw.currency).code,
+      amount_minor: amount,
+      paid_months: paid,
+      archived: raw.archived === true
+    };
+  }
+
+  /* What a bill looks like in one month: paid, late, due today, still to come,
+     with no due day, or before the month the bill was added. */
+  function billStatus(bill, month, today) {
+    today = today || todayStr();
+    if (month < bill.since) {
+      return { month: month, due: "", state: "not-tracked", paid: false, daysLate: 0 };
+    }
+    var due = billDueDate(bill, month);
+    if ((bill.paid_months || []).indexOf(month) !== -1) {
+      return { month: month, due: due, state: "paid", paid: true, daysLate: 0 };
+    }
+    if (!due) return { month: month, due: "", state: "no-due-day", paid: false, daysLate: 0 };
+    if (due < today) {
+      return { month: month, due: due, state: "late", paid: false, daysLate: daysBetween(due, today) };
+    }
+    if (due === today) return { month: month, due: due, state: "due", paid: false, daysLate: 0 };
+    return { month: month, due: due, state: "upcoming", paid: false, daysLate: 0 };
+  }
+
+  function markBillPaid(bill, month, paid) {
+    if (!isMonthStr(month)) throw new Error("a bill month is YYYY-MM");
+    var kept = (bill.paid_months || []).filter(function (m) { return m !== month; });
+    if (paid) kept.push(month);
+    bill.paid_months = kept.sort();
+    return bill;
+  }
+
+  /* The month's bills: still to pay first, soonest due first; then the ones
+     with no due day, by name; paid ones last. */
+  function sortBillsForMonth(bills, month, today) {
+    var rank = { late: 0, due: 0, upcoming: 0, "no-due-day": 1, paid: 2 };
+    return bills.slice().sort(function (a, b) {
+      var sa = billStatus(a, month, today), sb = billStatus(b, month, today);
+      var ra = rank[sa.state] == null ? 3 : rank[sa.state];
+      var rb = rank[sb.state] == null ? 3 : rank[sb.state];
+      if (ra !== rb) return ra - rb;
+      if (sa.due !== sb.due) {
+        if (!sa.due) return 1;
+        if (!sb.due) return -1;
+        return sa.due < sb.due ? -1 : 1;
+      }
+      return a.name.localeCompare(b.name);
+    });
+  }
+
   /* ---------- serialization ---------- */
 
   function exportJSON(store) {
@@ -195,7 +319,8 @@
       app: APP,
       version: STORE_VERSION,
       exported_at: new Date().toISOString(),
-      invoices: store.invoices
+      invoices: store.invoices,
+      bills: store.bills || []
     }, null, 2) + "\n";
   }
 
@@ -232,8 +357,9 @@
     return rows.map(function (r) { return r.map(csvCell).join(","); }).join("\n") + "\n";
   }
 
-  /* Import: parse a tagih JSON backup, return normalized invoices.
-     Never mutates; the caller merges. */
+  /* Import: parse a tagih JSON backup, return its normalized invoices and
+     bills. A backup written before bills existed has no bills array, and
+     imports with none. Never mutates; the caller merges. */
   function parseImport(text) {
     var data;
     try { data = JSON.parse(text); }
@@ -241,7 +367,8 @@
     var list = data && Array.isArray(data.invoices) ? data.invoices
              : Array.isArray(data) ? data : null;
     if (!list) throw new Error("that JSON is not a tagih backup (no invoices array)");
-    return list.map(normInvoice);
+    var billList = data && Array.isArray(data.bills) ? data.bills : [];
+    return { invoices: list.map(normInvoice), bills: billList.map(normBill) };
   }
 
   /* Merge imported invoices into the store; an id that already exists gets a
@@ -253,6 +380,20 @@
       while (seen[inv.id]) inv.id = uid("inv");
       seen[inv.id] = true;
       store.invoices.push(inv);
+    });
+    return imported.length;
+  }
+
+  /* Merge imported bills the way invoices merge: an id that is already here
+     gets a fresh one, so an import never overwrites a bill. Returns count. */
+  function mergeBills(store, imported) {
+    if (!Array.isArray(store.bills)) store.bills = [];
+    var seen = {};
+    store.bills.forEach(function (b) { seen[b.id] = true; });
+    imported.forEach(function (bill) {
+      while (seen[bill.id]) bill.id = uid("bill");
+      seen[bill.id] = true;
+      store.bills.push(bill);
     });
     return imported.length;
   }
@@ -277,6 +418,16 @@
     normInvoice: normInvoice,
     normPayment: normPayment,
     sortForList: sortForList,
+    isMonthStr: isMonthStr,
+    monthOf: monthOf,
+    monthDays: monthDays,
+    shiftMonth: shiftMonth,
+    billDueDate: billDueDate,
+    normBill: normBill,
+    billStatus: billStatus,
+    markBillPaid: markBillPaid,
+    sortBillsForMonth: sortBillsForMonth,
+    mergeBills: mergeBills,
     exportJSON: exportJSON,
     invoicesCSV: invoicesCSV,
     paymentsCSV: paymentsCSV,

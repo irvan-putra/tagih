@@ -71,6 +71,29 @@
   .note { font-size: 0.8rem; color: #8a7a68; }
   .err { background: #c92a2a22; border-radius: 6px; padding: 0.4rem 0.5rem;
          font-size: 0.85rem; margin-top: 0.5rem; }
+  /* bills */
+  .bills-head { display: flex; align-items: center; gap: 0.35rem; margin: 0.35rem 0 0.4rem; }
+  .bills-head .title { font-weight: 700; font-size: 0.9rem; margin-right: auto; }
+  .bills-head button { border: 1px solid #cfc4b4; background: #fff; color: inherit;
+          font: inherit; border-radius: 7px; padding: 0.15rem 0.5rem; cursor: pointer; }
+  .bills-head #b-new { border-color: #92400e; color: #92400e; font-weight: 600; }
+  .bill { background: #fff; border: 1px solid #e5ddd2; border-radius: 10px;
+          padding: 0.4rem 0.6rem; margin-bottom: 0.4rem; display: flex;
+          align-items: center; gap: 0.55rem; cursor: pointer; }
+  .bill .body { flex: 1; min-width: 0; }
+  .bill .bname { font-weight: 600; }
+  .bill .bmeta { font-size: 0.8rem; color: #8a7a68; }
+  .bill .bmeta.late { color: #c92a2a; font-weight: 600; }
+  .bill.archived { opacity: 0.65; }
+  .bill input[type=checkbox] { width: 1.4rem; height: 1.4rem; flex: none;
+          accent-color: #2f9e44; cursor: pointer; }
+  .bill .chip.paid { background: #2f9e44; }
+  .bill .chip.late { background: #c92a2a; }
+  .bill .chip.due { background: #b8870f; }
+  .bill button.link { border: none; background: none; color: #6b5d4f; font: inherit;
+          font-size: 0.8rem; text-decoration: underline; cursor: pointer; padding: 0.2rem 0; }
+  .sec { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em;
+         color: #8a7a68; margin: 0.9rem 0 0.35rem; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -81,7 +104,18 @@
   <button id="btn-export" title="export JSON backup">⇩</button>
   <button id="btn-menu" title="menu">⋮</button>
 </header>
-<main id="list"></main>
+<main>
+  <div class="bills-head">
+    <span class="title" id="b-month">bills</span>
+    <button id="b-prev" title="previous month">‹</button>
+    <button id="b-next" title="next month">›</button>
+    <button id="b-new" title="add a bill">＋ bill</button>
+  </div>
+  <div id="b-list"></div>
+  <div id="b-stopped"></div>
+  <h2 class="sec">invoices</h2>
+  <div id="list"></div>
+</main>
 <footer id="foot">local-first · nothing leaves this device</footer>
 
 <div class="overlay" id="ov-detail" hidden>
@@ -89,6 +123,9 @@
 </div>
 <div class="overlay" id="ov-form" hidden>
   <div class="sheet" id="form"></div>
+</div>
+<div class="overlay" id="ov-bill" hidden>
+  <div class="sheet" id="bill"></div>
 </div>
 <div class="overlay" id="ov-menu" hidden>
   <div class="sheet">
@@ -114,6 +151,8 @@
   var C = window.TagihCore;
   var store = loadStore();
   var showArchived = false;
+  var billsMonth = C.monthOf();
+  var showStopped = false;
 
   function loadStore() {
     try {
@@ -121,6 +160,8 @@
       if (!raw) return C.emptyStore();
       var s = JSON.parse(raw);
       if (!s || !Array.isArray(s.invoices)) return C.emptyStore();
+      // A store written before bills existed has none yet.
+      if (!Array.isArray(s.bills)) s.bills = [];
       return s;
     } catch (e) { return C.emptyStore(); }
   }
@@ -134,6 +175,159 @@
     el.textContent = "local-first · nothing leaves this device" +
       (store.updated_at ? " · last change " + store.updated_at.slice(0, 16).replace("T", " ") : "");
   }
+
+  /* ---------- bills ---------- */
+  var MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function monthLabel(month) {
+    return MONTH_NAMES[parseInt(month.slice(5, 7), 10) - 1] + " " + month.slice(0, 4);
+  }
+  function dayLabel(date) {
+    return parseInt(date.slice(8, 10), 10) + " " +
+      MONTH_NAMES[parseInt(date.slice(5, 7), 10) - 1];
+  }
+  function findBill(id) {
+    for (var k = 0; k < store.bills.length; k++)
+      if (store.bills[k].id === id) return store.bills[k];
+    return null;
+  }
+  function billChip(s) {
+    if (s.state === "paid") return '<span class="chip paid">paid</span>';
+    if (s.state === "late") return '<span class="chip late">late ' + s.daysLate + "d</span>";
+    if (s.state === "due") return '<span class="chip due">due today</span>';
+    return "";
+  }
+  function renderBills() {
+    var today = C.todayStr();
+    document.getElementById("b-month").textContent = "bills · " + monthLabel(billsMonth);
+    var box = document.getElementById("b-list");
+    var rows = C.sortBillsForMonth(store.bills.filter(function (b) {
+      return b.archived !== true && b.since <= billsMonth;
+    }), billsMonth, today);
+    if (rows.length === 0) {
+      box.innerHTML = '<div class="empty" style="margin-top:1.2rem">no bills for ' +
+        monthLabel(billsMonth) + "<br>＋ bill to add one</div>";
+    } else {
+      box.innerHTML = rows.map(function (b) {
+        var s = C.billStatus(b, billsMonth, today);
+        var meta = s.due ? "due " + dayLabel(s.due) : "no due day set";
+        if (b.amount_minor != null) meta += " · " + C.formatMoney(b.amount_minor, b.currency);
+        return '<div class="bill" data-bill="' + b.id + '">' +
+          '<input type="checkbox" data-paid="' + b.id + '"' + (s.paid ? " checked" : "") +
+            ' title="mark paid for ' + monthLabel(billsMonth) + '">' +
+          '<div class="body"><div class="bname">' + esc(b.name) + "</div>" +
+          '<div class="bmeta' + (s.state === "late" ? " late" : "") + '">' + meta + "</div></div>" +
+          billChip(s) + "</div>";
+      }).join("");
+    }
+    Array.prototype.forEach.call(box.querySelectorAll("input[data-paid]"), function (el) {
+      el.addEventListener("change", function () {
+        var bill = findBill(el.getAttribute("data-paid"));
+        if (!bill) return;
+        C.markBillPaid(bill, billsMonth, el.checked);
+        save(); renderBills();
+      });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll(".bill"), function (el) {
+      el.addEventListener("click", function (ev) {
+        if (ev.target.tagName === "INPUT") return;
+        openBillForm(findBill(el.getAttribute("data-bill")));
+      });
+    });
+    var stopped = store.bills.filter(function (b) { return b.archived === true; });
+    var sb = document.getElementById("b-stopped");
+    if (stopped.length === 0) { sb.innerHTML = ""; return; }
+    sb.innerHTML = '<button class="link" id="b-show-stopped">' +
+      (showStopped ? "hide" : "show") + " " + stopped.length + " stopped bill" +
+      (stopped.length === 1 ? "" : "s") + "</button>" +
+      (showStopped ? stopped.map(function (b) {
+        return '<div class="bill archived"><div class="body"><div class="bname">' + esc(b.name) +
+          '</div><div class="bmeta">stopped · its paid months stay in the backup</div></div>' +
+          '<button class="link" data-restore="' + b.id + '">restore</button></div>';
+      }).join("") : "");
+    on("b-show-stopped", function () { showStopped = !showStopped; renderBills(); });
+    Array.prototype.forEach.call(sb.querySelectorAll("button[data-restore]"), function (el) {
+      el.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var b = findBill(el.getAttribute("data-restore"));
+        if (b) { b.archived = false; save(); renderBills(); }
+      });
+    });
+  }
+
+  function openBillForm(bill) {
+    var isNew = !bill;
+    if (isNew) {
+      bill = { id: C.uid("bill"), name: "", due_day: null, since: C.monthOf(),
+               currency: "IDR", amount_minor: null, paid_months: [], archived: false };
+    }
+    var html = "<h2>" + (isNew ? "new bill" : "edit bill") + "</h2>" +
+      '<div id="b-err" class="err" hidden></div>' +
+      "<label>name</label>" +
+      '<input id="bf-name" value="' + esc(bill.name) + '" placeholder="what the bill is for">' +
+      "<label>due day (1-31, or empty for a bill with no due day)</label>" +
+      '<input id="bf-day" type="number" min="1" max="31" step="1" placeholder="no due day" value="' +
+        (bill.due_day == null ? "" : bill.due_day) + '">' +
+      '<label><input type="checkbox" id="bf-amount-on" style="width:auto;vertical-align:middle"' +
+        (bill.amount_minor == null ? "" : " checked") + "> track an amount (optional)</label>" +
+      '<div id="bf-amount-wrap"' + (bill.amount_minor == null ? " hidden" : "") + ">" +
+        '<div class="row"><div><label>amount</label>' +
+        '<input id="bf-amount" type="number" min="0" step="any" value="' +
+          (bill.amount_minor == null ? "" :
+            bill.amount_minor / Math.pow(10, C.currencyInfo(bill.currency).decimals)) + '"></div>' +
+        '<div><label>currency</label><select id="bf-cur">' +
+        C.CURRENCIES.map(function (c) {
+          return '<option value="' + c.code + '"' + (c.code === bill.currency ? " selected" : "") +
+            ">" + c.code + "</option>";
+        }).join("") + "</select></div></div></div>" +
+      '<div class="note" style="margin-top:0.5rem">repeats every month, tracked from ' +
+        monthLabel(bill.since) + "</div>" +
+      '<div class="actions"><button class="primary" id="bf-save">save</button>' +
+      '<button id="bf-cancel">cancel</button>' +
+      (isNew ? "" : '<button class="danger" id="bf-stop">stop this bill</button>') + "</div>";
+    document.getElementById("bill").innerHTML = html;
+    show("ov-bill");
+
+    document.getElementById("bf-amount-on").addEventListener("change", function (ev) {
+      document.getElementById("bf-amount-wrap").hidden = !ev.target.checked;
+    });
+    on("bf-cancel", function () { hide("ov-bill"); });
+    on("bf-stop", function () {
+      bill.archived = true;
+      save(); hide("ov-bill"); renderBills();
+    });
+    on("bf-save", function () {
+      var err = document.getElementById("b-err");
+      var tracking = document.getElementById("bf-amount-on").checked;
+      var cur = document.getElementById("bf-cur").value;
+      var amountText = document.getElementById("bf-amount").value;
+      var norm;
+      try {
+        norm = C.normBill({
+          id: bill.id,
+          name: document.getElementById("bf-name").value,
+          due_day: document.getElementById("bf-day").value,
+          since: bill.since,
+          currency: cur,
+          amount_minor: tracking && amountText !== "" ? C.toMinor(amountText, cur) : null,
+          paid_months: bill.paid_months,
+          archived: bill.archived
+        });
+      } catch (e) {
+        err.textContent = e.message; err.hidden = false; return;
+      }
+      if (isNew) store.bills.push(norm);
+      else {
+        for (var k = 0; k < store.bills.length; k++)
+          if (store.bills[k].id === norm.id) { store.bills[k] = norm; break; }
+      }
+      save(); hide("ov-bill"); renderBills();
+    });
+  }
+
+  on("b-prev", function () { billsMonth = C.shiftMonth(billsMonth, -1); renderBills(); });
+  on("b-next", function () { billsMonth = C.shiftMonth(billsMonth, 1); renderBills(); });
+  on("b-new", function () { openBillForm(null); });
 
   /* ---------- list ---------- */
   function renderList() {
@@ -403,7 +597,8 @@
     hide("ov-menu");
     document.getElementById("detail").innerHTML =
       "<h2>tagih</h2><div class='note'>local-first invoice tracker: create invoices, " +
-      "track due dates, record partial and full payments, export your records. " +
+      "track due dates, record partial and full payments, keep your monthly bills " +
+      "with the day each is due, export your records. " +
       "All data stays in this app on this device; there is no account, no server, " +
       "no connection to any bank or payment service, and no money moves here.</div>" +
       "<div class='note' style='margin-top:0.5rem'>source: " +
@@ -445,9 +640,11 @@
     var rd = new FileReader();
     rd.onload = function () {
       try {
-        var n = C.mergeImport(store, C.parseImport(String(rd.result)));
-        save(); hide("ov-menu"); renderList();
-        alert("imported " + n + " invoice(s) from " + f.name);
+        var parsed = C.parseImport(String(rd.result));
+        var n = C.mergeImport(store, parsed.invoices);
+        var nb = C.mergeBills(store, parsed.bills);
+        save(); hide("ov-menu"); renderBills(); renderList();
+        alert("imported " + n + " invoice(s) and " + nb + " bill(s) from " + f.name);
       } catch (err) {
         alert("could not import " + f.name + ": " + err.message);
       }
@@ -457,6 +654,7 @@
   });
 
   renderFoot();
+  renderBills();
   renderList();
 })();
 </script>
