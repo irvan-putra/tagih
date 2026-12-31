@@ -3,7 +3,6 @@ package com.vanipy.tagih
 import android.provider.MediaStore
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,7 +51,11 @@ class InvoiceLifecycleTest {
 
         // 1. create: open the form, fill it, save
         evalJs("document.getElementById('btn-new').click(); 'ok'")
-        assertEquals("false", evalJs("document.getElementById('ov-form').hidden"))
+        // the overlay is drawn by the click handler, so wait for it rather
+        // than reading `hidden` once: on a cold emulator the read can land
+        // before the handler runs and the test then fails on a correct app
+        waitFor("document.getElementById('ov-form').hidden",
+            { it == "false" }, "the new-invoice form never opened")
         evalJs("""(function(){
             var c=document.getElementById('f-client');
             c.value='PT Uji Runtime'; c.dispatchEvent(new Event('input'));
