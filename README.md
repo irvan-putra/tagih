@@ -80,7 +80,7 @@ verifies the live release afterwards.
 - **Coverage from the browser, measured (built).** `tools/coverage.mjs` creates an invoice through the
   page's own form, adds and deletes an item row, saves it and opens the menu in headless Chrome, then
   prints the ranges V8 executed in `web/tagih.js` and the page's inline script (53/133). The gate that
-  reads the figure is not built. Tracked as issue #3.
+  reads the figure is not built.
 - **The JVM side measured and gated (planned).** The unit tests and the emulator smoke, measured and
   then gated at 100 with no exclusions. Nothing built. Tracked as issue #2.
 
